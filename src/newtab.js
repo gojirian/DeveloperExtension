@@ -1329,8 +1329,8 @@ if (chrome?.tabs && chrome?.runtime?.onMessage) {
     paletteTabId = tab?.id ?? null;
   });
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== 'cadence-palette:toggle' || message.tabId !== paletteTabId) return;
-    globalThis.cadencePalette?.toggle(paletteTabId);
+    if (message?.type !== 'cadence-palette:show' || message.tabId !== paletteTabId) return;
+    globalThis.cadencePalette?.[message.action === 'open' ? 'open' : 'toggle'](paletteTabId);
     sendResponse({ ok: true });
   });
 }

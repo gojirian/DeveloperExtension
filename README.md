@@ -28,6 +28,8 @@ Press **→** (or **Ctrl+K**) on any result for its actions:
 
 **Shift+Delete** closes the selected tab, removes a history entry, or marks a notification done. Searching tabs adds a **Close all matching tabs** row. Quick links show how many tabs are already open on their site.
 
+To summon the palette from any app, set the shortcut's scope to **Global** at `edge://extensions/shortcuts` (or `chrome://extensions/shortcuts`). Pressing it while the browser is in the background brings the last-used browser window to the front and opens the palette there; if the window can't be raised, the palette opens in its own popup window.
+
 If the shortcut does nothing, another extension may have claimed it — rebind it at `chrome://extensions/shortcuts`. In Firefox, Ctrl+Shift+P opens a private window, so assign a different key under Manage Extension Shortcuts.
 
 ### Gmail Semi-Dark Theme

@@ -35,7 +35,12 @@
   }
 
   function open(tabId) {
-    if (frame) return;
+    if (frame) {
+      // Already open (e.g. summoned again from another app): just refocus it.
+      frame.focus();
+      frame.contentWindow?.focus();
+      return;
+    }
     previousFocus = document.activeElement;
     const url = new URL(chrome.runtime.getURL('src/palette.html'));
     url.searchParams.set('mode', 'overlay');
