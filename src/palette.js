@@ -21,6 +21,7 @@ const NEWTAB_URL_PREFIXES = [
   'about:home'
 ];
 const CADENCE_DASHBOARD_URL = 'https://withcadence.online/dashboard';
+const SEARCH_ENGINE = 'https://www.google.com/search?q=';
 
 const SCOPES = [
   { id: 'all', label: 'All' },
@@ -72,6 +73,7 @@ const ICONS = {
   reload: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
   play: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 4 13 8-13 8z"/></svg>',
   check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>',
+  search: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   more: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>'
 };
 
@@ -135,6 +137,70 @@ function isNewTabUrl(url) {
 
 function cadenceTicketUrl(key) {
   return key ? `${CADENCE_DASHBOARD_URL}?ticket=${encodeURIComponent(key)}` : CADENCE_DASHBOARD_URL;
+}
+
+// ── Typed URLs + web search ──────────────────────────────────────────
+
+const EXPLICIT_SCHEME = /^(https?|ftp|file|chrome|edge|about|view-source):/i;
+const LOCAL_HOST = /^(localhost|(\d{1,3}\.){3}\d{1,3})(:\d+)?([/?#].*)?$/i;
+const DOMAIN_HOST = /^(?:[a-z0-9-]+\.)+([a-z]{2,})(:\d+)?([/?#].*)?$/i;
+// Bare "name.tld" only counts as a URL for common TLDs, so file names like
+// index.js, package.json or console.log stay searches (Ctrl+Enter still
+// forces them). A port or path makes any TLD count.
+const COMMON_TLDS = new Set(
+  (
+    'com net org io dev app ai co gov edu mil int info biz me tv fm gg so sh xyz tech cloud online site ' +
+    'page link store shop blog news design studio agency digital media live space world today zone ' +
+    'nz au uk us ca de fr es it nl be ch at se no dk fi ie pl pt cz jp cn kr in sg hk tw id my ph th vn ' +
+    'br mx ar cl za ae il tr ru ua eu asia'
+  ).split(' ')
+);
+
+// The URL a query clearly names ("console.google.com", "localhost:3000/x",
+// "https://…"), or null when it reads like a search.
+function typedUrl(text) {
+  const value = text.trim();
+  if (!value || /\s/.test(value)) return null;
+  if (EXPLICIT_SCHEME.test(value)) {
+    try {
+      return new URL(value).href;
+    } catch (_) {
+      return null;
+    }
+  }
+  if (LOCAL_HOST.test(value)) return `http://${value}`;
+  const domain = value.match(DOMAIN_HOST);
+  if (domain && (COMMON_TLDS.has(domain[1].toLowerCase()) || domain[2] || domain[3])) return `https://${value}`;
+  return null;
+}
+
+// Ctrl+Enter: force the query into the address bar. Like the browser's own
+// Ctrl+Enter, a bare word becomes www.<word>.com; text with spaces can't be
+// a URL, so it searches instead.
+function forcedUrl(text) {
+  const value = text.trim();
+  const url = typedUrl(value);
+  if (url) return url;
+  if (/^[a-z0-9-]+$/i.test(value)) return `https://www.${value}.com`;
+  try {
+    const forced = new URL(`https://${value}`);
+    if (forced.hostname.includes('.')) return forced.href;
+  } catch (_) {
+    // Not a valid host (spaces, stray colons, …).
+  }
+  return searchUrl(value);
+}
+
+function searchUrl(text) {
+  return SEARCH_ENGINE + encodeURIComponent(text.trim());
+}
+
+function urlRow(url) {
+  return makeItem({ kind: 'url', title: url.replace(/^https?:\/\//, ''), subtitle: `Open ${url}`, url, favicon: faviconFor(url) });
+}
+
+function searchRow(text) {
+  return makeItem({ kind: 'search', title: `Search Google for “${text.trim()}”`, subtitle: 'google.com', url: searchUrl(text) });
 }
 
 function faviconFor(url, tabFavicon) {
@@ -439,6 +505,12 @@ function computeResults() {
     // Searching tabs: offer to close every match, not just the ones shown.
     if (group.id === 'tabs' && tokens.length) appendCloseAll(items, matched);
     sections.push({ group, items });
+  }
+
+  if (scope === 'all' && text.trim()) {
+    const url = typedUrl(text);
+    if (url) sections.unshift({ group: { label: 'Go to' }, items: [urlRow(url)] });
+    sections.push({ group: { label: 'Web' }, items: [searchRow(text)] });
   }
   return { scope, tokens, sections };
 }
@@ -797,6 +869,11 @@ function actionsFor(item, origin) {
       ];
       break;
 
+    case 'url':
+    case 'search':
+      actions = [...urlActions(item), copyAction('Copy link', item.url)];
+      break;
+
     case 'cadence':
     case 'timer': {
       const running = state.sources.timer?.[0]?.jiraKey;
@@ -1038,10 +1115,19 @@ document.addEventListener('keydown', (event) => {
       event.preventDefault();
       moveSelection(-1);
       break;
-    case 'Enter':
+    case 'Enter': {
       event.preventDefault();
-      activate(state.results[state.selected], { newTab: event.ctrlKey || event.metaKey || event.shiftKey });
+      // Ctrl+Enter sends the typed text to the address bar and
+      // Ctrl+Shift+Enter searches Google for it, whatever row is selected.
+      // Shift+Enter opens the selected item in a new tab.
+      const typed = currentView() ? '' : parseQuery(inputEl.value).text.trim();
+      if ((event.ctrlKey || event.metaKey) && typed) {
+        activate(urlRow(event.shiftKey ? searchUrl(typed) : forcedUrl(typed)));
+      } else {
+        activate(selectedItem, { newTab: event.shiftKey || event.ctrlKey || event.metaKey });
+      }
       break;
+    }
     case 'Escape':
       event.preventDefault();
       if (currentView()) popView();

@@ -15,7 +15,9 @@ A browser extension with a set of tools to help developers be more productive.
 
 Press **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS) on any page to open the palette. Type to filter everything at once, or narrow to one type with a prefix — `t:` tabs, `l:` links and bookmarks, `c:` Cadence tasks, `i:` issues, `p:` PRs, `n:` notifications, `h:` history — or press **Tab** to cycle filters.
 
-**Enter** switches to the tab if the item is already open, otherwise opens it in a new tab (or in place on the new tab page). **Ctrl+Enter** always opens a new tab. On pages extensions cannot script (`chrome://` pages, the Web Store) the palette opens as a small popup window instead.
+**Enter** switches to the tab if the item is already open, otherwise opens it in a new tab (or in place on the new tab page). **Shift+Enter** always opens a new tab.
+
+Type something URL-shaped (`console.google.com`, `localhost:3000`, `https://…`) and a **Go to** row appears at the top, so Enter opens it. Any text also gets a **Search Google** row. Regardless of the selected row, **Ctrl+Enter** sends what you typed to the address bar (a bare word becomes `www.<word>.com`, like the browser) and **Ctrl+Shift+Enter** searches Google for it. On pages extensions cannot script (`chrome://` pages, the Web Store) the palette opens as a small popup window instead.
 
 Press **→** (or **Ctrl+K**) on any result for its actions:
 
