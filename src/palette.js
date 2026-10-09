@@ -1,5 +1,5 @@
 /* Command palette — one search box over open tabs, quick links, bookmarks,
- * Cadence tasks, GitHub issues / PRs / notifications, and browsing history.
+ * Cadence tasks, GitHub issues / PRs, Todoist tasks, notifications, and browsing history.
  *
  * Rendered either inside the page overlay iframe (mode=overlay, see
  * palette-overlay.js) or as a standalone popup window (mode=window) on pages
@@ -31,6 +31,7 @@ const SCOPES = [
   { id: 'issues', label: 'Issues', prefix: 'i' },
   { id: 'prs', label: 'PRs', prefix: 'p' },
   { id: 'notifications', label: 'Notifications', prefix: 'n' },
+  { id: 'todoist', label: 'Todoist', prefix: 'd' },
   { id: 'history', label: 'History', prefix: 'h' }
 ];
 
@@ -42,7 +43,8 @@ const GROUPS = [
   { id: 'tabs', scope: 'tabs', label: 'Open tabs', idleLimit: 6 },
   { id: 'links', scope: 'links', label: 'Quick links', idleLimit: 8 },
   { id: 'cadence', scope: 'cadence', label: 'Cadence tasks', idleLimit: 5 },
-  { id: 'notifications', scope: 'notifications', label: 'GitHub notifications', idleLimit: 5 },
+  { id: 'notifications', scope: 'notifications', label: 'Notifications', idleLimit: 5 },
+  { id: 'todoist', scope: 'todoist', label: 'Todoist tasks', idleLimit: 5 },
   { id: 'issues', scope: 'issues', label: 'GitHub issues', idleLimit: 5 },
   { id: 'prs', scope: 'prs', label: 'GitHub pull requests', idleLimit: 5 },
   { id: 'bookmarks', scope: 'links', label: 'Bookmarks', idleLimit: 0 },
@@ -62,6 +64,7 @@ const ICONS = {
   issue: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></svg>',
   pr: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7"/><path d="M18 15.5V9a3 3 0 0 0-3-3h-4"/><path d="m13 3-3 3 3 3"/></svg>',
   notification: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>',
+  todoist: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>',
   // Action-menu icons
   open: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>',
   window: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/></svg>',
@@ -349,20 +352,33 @@ async function loadCadence() {
   });
 }
 
+function notificationPaletteItem(item) {
+  return makeItem({
+    kind: 'notification',
+    title: item.title,
+    subtitle: [item.sourceLabel, item.context, item.reason?.replace(/_/g, ' ')].filter(Boolean).join(' · '),
+    meta: item.updatedAt ? formatRelativeTime(item.updatedAt) : '',
+    metaUnread: !!item.unread,
+    url: item.url,
+    repo: item.source === 'github' ? item.context : '',
+    notificationId: item.id,
+    keywords: item.sourceLabel
+  });
+}
+
 async function loadGitHub() {
-  if (!(await isCadenceConfigured())) return;
-  const features = await getFeatures();
-  const showTasks = hasFeature(features, 'git-project-list');
-  const showNotifs = hasFeature(features, 'git-notifications-list');
-  if (!showTasks && !showNotifs) return;
+  const settings = await getPanelSettings();
+  if (!settings.githubTasks || !(await isGitHubConfigured())) {
+    state.sources.issues = [];
+    state.sources.prs = [];
+    return;
+  }
 
-  const getCached = async () => {
-    const [tasks, notifications] = await Promise.all([getCachedTasks(), getCachedNotifications()]);
-    return tasks || notifications ? { tasks: tasks?.tasks || [], notifications, lastFetched: tasks?.lastFetched } : null;
-  };
-
-  await withCache(getCached, isCacheFresh, refreshAndCacheTasks, (data) => {
-    if (showTasks) {
+  await withCache(
+    getCachedTasks,
+    isCacheFresh,
+    () => refreshAndCacheTasks({ tasks: true, notifications: false }),
+    (data) => {
       const issues = [];
       const prs = [];
       for (const task of data.tasks || []) {
@@ -382,24 +398,63 @@ async function loadGitHub() {
       }
       state.sources.issues = issues;
       state.sources.prs = prs;
+      render();
     }
-    if (showNotifs) {
-      state.sources.notifications = (data.notifications?.threads || []).map((thread) =>
-        makeItem({
-          kind: 'notification',
-          title: thread.subjectTitle || thread.repoFullName,
-          subtitle: [thread.repoFullName, thread.reason?.replace(/_/g, ' ')].filter(Boolean).join(' · '),
-          meta: thread.updatedAt ? formatRelativeTime(new Date(thread.updatedAt).getTime()) : '',
-          metaUnread: !!thread.unread,
-          url: thread.htmlUrl,
-          repo: thread.repoFullName,
-          threadId: thread.id,
-          keywords: thread.subjectType
-        })
-      );
-    }
+  );
+}
+
+async function loadTodoist() {
+  const settings = await getPanelSettings();
+  if (!settings.todoistTasks || !(await isTodoistTasksConfigured())) {
+    state.sources.todoist = [];
+    return;
+  }
+
+  await withCache(getCachedTodoistTasks, isTodoistCacheFresh, refreshAndCacheTodoistTasks, (data) => {
+    state.sources.todoist = (data.tasks || []).map((task) =>
+      makeItem({
+        kind: 'todoist',
+        title: task.content,
+        subtitle: task.projectName || 'Todoist',
+        meta: [todoistPriorityLabel(task.priority), task.dueString].filter(Boolean).join(' · '),
+        url: task.url,
+        keywords: [task.description, ...(task.labels || [])].join(' ')
+      })
+    );
     render();
   });
+}
+
+async function loadGlobalNotifications() {
+  const settings = await getPanelSettings();
+  if (!settings.githubNotifications && !settings.todoistNotifications) {
+    state.sources.notifications = [];
+    return;
+  }
+
+  const cached = await getCachedNotificationItems();
+  if (cached.length) {
+    state.sources.notifications = cached.map(notificationPaletteItem);
+    render();
+  }
+
+  const githubStale =
+    settings.githubNotifications &&
+    (await isGitHubTokenConfigured()) &&
+    !isCacheFresh(await getCachedNotifications());
+  const todoistStale =
+    settings.todoistNotifications &&
+    (await isTodoistTokenConfigured()) &&
+    !isTodoistCacheFresh(await getCachedTodoistNotifications());
+  if (!cached.length || githubStale || todoistStale) {
+    try {
+      const { items } = await refreshNotificationSources();
+      state.sources.notifications = items.map(notificationPaletteItem);
+      render();
+    } catch (err) {
+      console.warn('Command palette: notifications failed', err);
+    }
+  }
 }
 
 let historyRequest = 0;
@@ -869,6 +924,10 @@ function actionsFor(item, origin) {
       ];
       break;
 
+    case 'todoist':
+      actions = [...urlActions(item), copyAction('Copy link', item.url)];
+      break;
+
     case 'url':
     case 'search':
       actions = [...urlActions(item), copyAction('Copy link', item.url)];
@@ -920,8 +979,8 @@ async function dismiss(item) {
       state.history = state.history.filter((entry) => entry.url !== item.url);
       afterMutation('Removed from history');
     } else if (item.kind === 'notification') {
-      await markNotificationDone(item.threadId);
-      state.sources.notifications = (state.sources.notifications || []).filter((n) => n.threadId !== item.threadId);
+      await markGlobalNotificationDone(item.notificationId);
+      state.sources.notifications = (state.sources.notifications || []).filter((n) => n.notificationId !== item.notificationId);
       afterMutation('Marked as done');
     }
   } catch (err) {
@@ -950,14 +1009,14 @@ async function refreshTabs(message) {
 // and any tab list that is now empty.
 function afterMutation(message) {
   const openTabIds = new Set((state.sources.tabs || []).map((tab) => tab.tabId));
-  const notificationIds = new Set((state.sources.notifications || []).map((n) => n.threadId));
+  const notificationIds = new Set((state.sources.notifications || []).map((n) => n.notificationId));
   const historyUrls = new Set(state.history.map((entry) => entry.url));
   while (state.stack.length) {
     const view = currentView();
     const subject = view.subject;
     const gone =
       (subject?.kind === 'tab' && !openTabIds.has(subject.tabId)) ||
-      (subject?.kind === 'notification' && !notificationIds.has(subject.threadId)) ||
+      (subject?.kind === 'notification' && !notificationIds.has(subject.notificationId)) ||
       (subject?.kind === 'history' && !historyUrls.has(subject.url)) ||
       (view.tabList && view.getItems().length === 0);
     if (!gone) break;
@@ -1212,3 +1271,5 @@ loadSource('links', loadQuickLinks);
 loadSource('bookmarks', loadBookmarks);
 loadCadence().catch((err) => console.warn('Command palette: failed to load Cadence tasks', err));
 loadGitHub().catch((err) => console.warn('Command palette: failed to load GitHub', err));
+loadTodoist().catch((err) => console.warn('Command palette: failed to load Todoist', err));
+loadGlobalNotifications().catch((err) => console.warn('Command palette: failed to load notifications', err));

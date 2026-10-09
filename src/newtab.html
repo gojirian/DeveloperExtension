@@ -344,23 +344,41 @@
         color: rgba(148, 163, 184, 0.8);
         margin: 0;
       }
-      /* GitHub Tasks — right sidebar */
-      .github-panel {
-        width: min(340px, 28vw);
-        padding: 2rem 1.5rem;
-        background: rgba(15, 23, 42, 0.6);
-        border-left: 1px solid rgba(148, 163, 184, 0.25);
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-        overflow: hidden;
-        backdrop-filter: blur(12px);
+      /* Right rail: notifications, GitHub tasks, and Todoist share one column
+         so all three can be on at once without squeezing the page. */
+      .side-rail {
+        width: min(360px, 30vw);
         height: 100vh;
         position: sticky;
         top: 0;
+        display: flex;
+        flex-direction: column;
+        background: rgba(15, 23, 42, 0.6);
+        border-left: 1px solid rgba(148, 163, 184, 0.25);
+        backdrop-filter: blur(12px);
+        overflow: hidden;
       }
-      .github-panel[hidden] {
+      .side-rail[hidden] {
         display: none;
+      }
+      .rail-panel {
+        flex: 1 1 0;
+        min-height: 0;
+        padding: 1.15rem 1.15rem 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        overflow: hidden;
+      }
+      .rail-panel[hidden] {
+        display: none;
+      }
+      .rail-panel.rail-divided {
+        border-top: 1px solid rgba(148, 163, 184, 0.2);
+      }
+      .github-panel {
+        display: flex;
+        flex-direction: column;
       }
       .github-panel-header {
         margin: 0;
@@ -471,6 +489,21 @@
         background: rgba(168, 85, 247, 0.15);
         color: #c084fc;
       }
+      .github-task-status[data-priority="p1"] {
+        background: rgba(239, 68, 68, 0.15);
+        color: #fca5a5;
+      }
+      .github-task-status[data-priority="p2"] {
+        background: rgba(249, 115, 22, 0.15);
+        color: #fdba74;
+      }
+      .github-task-status[data-priority="p3"] {
+        background: rgba(234, 179, 8, 0.15);
+        color: #fbbf24;
+      }
+      .task-due.is-overdue {
+        color: #fca5a5;
+      }
       .github-task-comments {
         font-size: 0.75rem;
         color: rgba(148, 163, 184, 0.7);
@@ -536,7 +569,8 @@
         font-size: 0.75rem;
         color: rgba(148, 163, 184, 0.5);
       }
-      .cadence-tasks-filter {
+      .cadence-tasks-filter,
+      .panel-filter {
         width: 100%;
         box-sizing: border-box;
         padding: 0.4rem 0.6rem;
@@ -548,15 +582,28 @@
         outline: none;
         transition: border-color 120ms ease, background-color 120ms ease;
       }
-      .cadence-tasks-filter::placeholder {
+      .cadence-tasks-filter::placeholder,
+      .panel-filter::placeholder {
         color: rgba(148, 163, 184, 0.5);
       }
-      .cadence-tasks-filter:focus {
+      .cadence-tasks-filter:focus,
+      .panel-filter:focus {
         border-color: rgba(34, 211, 238, 0.6);
         background: rgba(30, 41, 59, 0.6);
       }
-      .cadence-tasks-filter[hidden] {
+      .cadence-tasks-filter[hidden],
+      .panel-filter[hidden],
+      .panel-filters[hidden] {
         display: none;
+      }
+      .panel-filters {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+      }
+      select.panel-filter {
+        appearance: none;
+        cursor: pointer;
       }
       .cadence-tasks-list {
         display: flex;
@@ -771,21 +818,8 @@
       }
       /* Notifications panel */
       .notif-panel {
-        width: min(320px, 26vw);
-        padding: 2rem 1.5rem;
-        background: rgba(15, 23, 42, 0.6);
-        border-left: 1px solid rgba(148, 163, 184, 0.25);
         display: flex;
         flex-direction: column;
-        gap: 1rem;
-        overflow: hidden;
-        backdrop-filter: blur(12px);
-        height: 100vh;
-        position: sticky;
-        top: 0;
-      }
-      .notif-panel[hidden] {
-        display: none;
       }
       .notif-panel-header {
         margin: 0;
@@ -870,6 +904,21 @@
       .notif-repo {
         font-size: 0.7rem;
         color: rgba(148, 163, 184, 0.5);
+      }
+      .notif-source {
+        font-size: 0.65rem;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 0.1rem 0.4rem;
+        border-radius: 999px;
+        background: rgba(34, 211, 238, 0.12);
+        color: rgba(34, 211, 238, 0.9);
+        flex-shrink: 0;
+      }
+      .notif-source[data-source="todoist"] {
+        background: rgba(229, 77, 46, 0.16);
+        color: #fda4af;
       }
       .notif-done-btn {
         background: transparent;
@@ -1028,18 +1077,16 @@
         min-height: 1.1em;
       }
       @media (max-width: 1400px) {
-        .github-panel,
-        .notif-panel {
-          width: min(260px, 24vw);
+        .side-rail {
+          width: min(300px, 26vw);
         }
         .cadence-panel {
           width: min(260px, 24vw);
         }
       }
       @media (max-width: 1100px) {
-        .github-panel,
-        .notif-panel {
-          width: min(240px, 28vw);
+        .side-rail {
+          width: min(260px, 30vw);
         }
         .cadence-panel {
           width: min(240px, 28vw);
@@ -1066,15 +1113,16 @@
           position: static;
           overflow-y: auto;
         }
-        .github-panel,
-        .notif-panel {
+        .side-rail {
           width: 100%;
-          border-left: none;
-          border-top: 1px solid rgba(148, 163, 184, 0.25);
-          max-height: 50vh;
           height: auto;
           position: static;
-          overflow-y: auto;
+          border-left: none;
+          border-top: 1px solid rgba(148, 163, 184, 0.25);
+        }
+        .side-rail .rail-panel {
+          flex: 1 1 auto;
+          max-height: 42vh;
         }
         .content-wrapper {
           padding: 2.25rem 1.5rem 3rem;
@@ -1156,32 +1204,63 @@
           </div>
         </main>
       </div>
-      <aside id="github-notif-section" class="notif-panel" aria-label="Notifications" hidden>
-        <h2 class="notif-panel-header">Notifications</h2>
-        <div class="github-tasks-meta">
-          <span id="notif-count" class="github-tasks-count"></span>
-          <span id="notif-updated" class="github-tasks-updated"></span>
-          <button id="notif-refresh" class="refresh-btn" type="button" title="Refresh">&#x21bb;</button>
-        </div>
-        <div id="notif-list" class="notif-list">
-          <p class="muted">Loading notifications...</p>
-        </div>
-      </aside>
-      <aside id="github-tasks-section" class="github-panel" aria-label="GitHub tasks" hidden>
-        <h2 class="github-panel-header">GitHub Tasks</h2>
-        <div class="github-tasks-meta">
-          <span id="github-tasks-count" class="github-tasks-count"></span>
-          <span id="github-tasks-updated" class="github-tasks-updated"></span>
-          <button id="github-tasks-refresh" class="refresh-btn" type="button" title="Refresh">&#x21bb;</button>
-        </div>
-        <div id="github-tasks-list" class="github-tasks-list">
-          <p class="muted">Loading tasks...</p>
-        </div>
-        <div id="github-tasks-error" class="github-tasks-error" hidden></div>
-        <div id="github-tasks-unconfigured" class="github-tasks-unconfigured" hidden>
-          <p class="muted">Connect GitHub in <button class="link-button" type="button" id="github-open-options">Settings</button> to see your tasks here.</p>
-        </div>
-      </aside>
+      <div id="side-rail" class="side-rail" hidden>
+        <aside id="notif-section" class="rail-panel notif-panel" aria-label="Notifications" hidden>
+          <h2 class="notif-panel-header">Notifications</h2>
+          <div class="github-tasks-meta">
+            <span id="notif-count" class="github-tasks-count"></span>
+            <span id="notif-updated" class="github-tasks-updated"></span>
+            <button id="notif-refresh" class="refresh-btn" type="button" title="Refresh">&#x21bb;</button>
+          </div>
+          <div id="notif-filters" class="panel-filters" hidden>
+            <select id="notif-source-filter" class="panel-filter" aria-label="Notification source"></select>
+          </div>
+          <div id="notif-list" class="notif-list">
+            <p class="muted">Loading notifications...</p>
+          </div>
+          <div id="notif-unconfigured" class="github-tasks-unconfigured" hidden>
+            <p class="muted">Connect GitHub or Todoist in <button class="link-button" type="button" id="notif-open-options">Settings</button> to see notifications here.</p>
+          </div>
+        </aside>
+        <aside id="github-tasks-section" class="rail-panel github-panel" aria-label="GitHub tasks" hidden>
+          <h2 class="github-panel-header">GitHub Tasks</h2>
+          <div class="github-tasks-meta">
+            <span id="github-tasks-count" class="github-tasks-count"></span>
+            <span id="github-tasks-updated" class="github-tasks-updated"></span>
+            <button id="github-tasks-refresh" class="refresh-btn" type="button" title="Refresh">&#x21bb;</button>
+          </div>
+          <div id="github-tasks-filters" class="panel-filters" hidden>
+            <select id="github-tasks-project" class="panel-filter" aria-label="GitHub project"></select>
+            <input id="github-tasks-filter" class="panel-filter" type="search" placeholder="Filter tasks…" spellcheck="false" autocomplete="off" />
+          </div>
+          <div id="github-tasks-list" class="github-tasks-list">
+            <p class="muted">Loading tasks...</p>
+          </div>
+          <div id="github-tasks-error" class="github-tasks-error" hidden></div>
+          <div id="github-tasks-unconfigured" class="github-tasks-unconfigured" hidden>
+            <p class="muted">Connect GitHub in <button class="link-button" type="button" id="github-open-options">Settings</button> to see your tasks here.</p>
+          </div>
+        </aside>
+        <aside id="todoist-tasks-section" class="rail-panel github-panel" aria-label="Todoist tasks" hidden>
+          <h2 class="github-panel-header">Todoist</h2>
+          <div class="github-tasks-meta">
+            <span id="todoist-tasks-count" class="github-tasks-count"></span>
+            <span id="todoist-tasks-updated" class="github-tasks-updated"></span>
+            <button id="todoist-tasks-refresh" class="refresh-btn" type="button" title="Refresh">&#x21bb;</button>
+          </div>
+          <div id="todoist-tasks-filters" class="panel-filters" hidden>
+            <select id="todoist-tasks-view" class="panel-filter" aria-label="Todoist project or filter"></select>
+            <input id="todoist-tasks-filter" class="panel-filter" type="search" placeholder="Filter tasks…" spellcheck="false" autocomplete="off" />
+          </div>
+          <div id="todoist-tasks-list" class="github-tasks-list">
+            <p class="muted">Loading tasks...</p>
+          </div>
+          <div id="todoist-tasks-error" class="github-tasks-error" hidden></div>
+          <div id="todoist-tasks-unconfigured" class="github-tasks-unconfigured" hidden>
+            <p class="muted">Connect Todoist in <button class="link-button" type="button" id="todoist-open-options">Settings</button> and choose projects or filters to show.</p>
+          </div>
+        </aside>
+      </div>
     </div>
     <div id="tab-picker" class="modal" role="dialog" aria-modal="true" aria-labelledby="tab-picker-title">
       <div class="modal-backdrop" data-action="cancel"></div>
@@ -1216,6 +1295,9 @@
     </div>
     <script src="github-tasks.js"></script>
     <script src="cadence-tasks.js"></script>
+    <script src="panel-settings.js"></script>
+    <script src="todoist-tasks.js"></script>
+    <script src="notifications.js"></script>
     <script src="palette-overlay.js"></script>
     <script src="newtab.js"></script>
   </body>

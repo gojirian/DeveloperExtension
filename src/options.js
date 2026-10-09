@@ -501,6 +501,8 @@ const githubOrgInput = document.getElementById('github-org');
 const githubProjectsList = document.getElementById('github-projects-list');
 const githubFetchButton = document.getElementById('github-fetch-projects');
 const githubStatusEl = document.getElementById('github-status');
+const githubTasksEnabledInput = document.getElementById('github-tasks-enabled');
+const githubNotificationsEnabledInput = document.getElementById('github-notifications-enabled');
 
 let loadedProjects = []; // fetched from API
 let selectedProjectIds = new Set(); // user's selections
@@ -610,17 +612,24 @@ const collectGitHubSettings = () => {
 
 // Patch the form submit to also save GitHub settings
 const originalSubmitHandler = form.onsubmit;
-form.addEventListener('submit', (event) => {
-  // The existing submit handler already calls event.preventDefault()
-  // We just need to also save GitHub settings
+form.addEventListener('submit', async () => {
+  // The existing submit handler already calls event.preventDefault().
+  // Wait for the checkboxes to reflect saved settings so a fast Save click
+  // cannot persist the unchecked HTML default over the Cadence fallback.
   const gh = collectGitHubSettings();
+  const settingsReady = await applyPanelSettings();
   if (chrome?.storage?.local) {
-    chrome.storage.local.set({
+    const payload = {
       [STORAGE_GITHUB_TOKEN]: gh.token,
       [STORAGE_GITHUB_USERNAME]: gh.username,
       [STORAGE_GITHUB_ORG]: gh.org,
       [STORAGE_GITHUB_PROJECTS]: gh.projects
-    });
+    };
+    if (settingsReady) {
+      payload[STORAGE_GITHUB_TASKS_ENABLED] = githubTasksEnabledInput.checked;
+      payload[STORAGE_GITHUB_NOTIFS_ENABLED] = githubNotificationsEnabledInput.checked;
+    }
+    chrome.storage.local.set(payload);
   }
 });
 
@@ -637,7 +646,13 @@ const patchedDownloadSettings = () => {
       [STORAGE_KEY_APPS]: DEFAULT_APPS,
       [STORAGE_GITHUB_USERNAME]: '',
       [STORAGE_GITHUB_ORG]: '',
-      [STORAGE_GITHUB_PROJECTS]: []
+      [STORAGE_GITHUB_PROJECTS]: [],
+      [STORAGE_GITHUB_TASKS_ENABLED]: null,
+      [STORAGE_GITHUB_NOTIFS_ENABLED]: null,
+      [STORAGE_TODOIST_TASKS_ENABLED]: null,
+      [STORAGE_TODOIST_NOTIFS_ENABLED]: null,
+      [STORAGE_TODOIST_PROJECTS]: [],
+      [STORAGE_TODOIST_FILTERS]: []
     },
     (result) => {
       const settings = {
@@ -647,7 +662,13 @@ const patchedDownloadSettings = () => {
         apps: result[STORAGE_KEY_APPS] || DEFAULT_APPS,
         githubUsername: result[STORAGE_GITHUB_USERNAME] || '',
         githubOrg: result[STORAGE_GITHUB_ORG] || '',
-        githubSelectedProjects: result[STORAGE_GITHUB_PROJECTS] || []
+        githubSelectedProjects: result[STORAGE_GITHUB_PROJECTS] || [],
+        githubTasksEnabled: result[STORAGE_GITHUB_TASKS_ENABLED],
+        githubNotificationsEnabled: result[STORAGE_GITHUB_NOTIFS_ENABLED],
+        todoistTasksEnabled: result[STORAGE_TODOIST_TASKS_ENABLED],
+        todoistNotificationsEnabled: result[STORAGE_TODOIST_NOTIFS_ENABLED],
+        todoistSelectedProjects: result[STORAGE_TODOIST_PROJECTS] || [],
+        todoistSelectedFilters: result[STORAGE_TODOIST_FILTERS] || []
         // Tokens intentionally excluded for security
       };
       const blob = new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' });
@@ -665,6 +686,168 @@ const patchedDownloadSettings = () => {
 };
 downloadButton.removeEventListener('click', downloadSettings);
 downloadButton.addEventListener('click', patchedDownloadSettings);
+
+// ── Todoist Integration ─────────────────────────────────────────────
+
+const todoistTokenInput = document.getElementById('todoist-token');
+const todoistTasksEnabledInput = document.getElementById('todoist-tasks-enabled');
+const todoistNotificationsEnabledInput = document.getElementById('todoist-notifications-enabled');
+const todoistProjectsList = document.getElementById('todoist-projects-list');
+const todoistFiltersList = document.getElementById('todoist-filters-list');
+const todoistFetchButton = document.getElementById('todoist-fetch');
+const todoistTestButton = document.getElementById('todoist-test-connection');
+const todoistStatusEl = document.getElementById('todoist-status');
+
+let loadedTodoistProjects = [];
+let loadedTodoistFilters = [];
+let selectedTodoistProjectIds = new Set();
+let selectedTodoistFilterIds = new Set();
+
+const showTodoistStatus = (message, type = 'error') => {
+  todoistStatusEl.textContent = message;
+  todoistStatusEl.className = `github-status-msg ${type}`;
+  todoistStatusEl.hidden = false;
+  if (type === 'success') {
+    setTimeout(() => {
+      todoistStatusEl.hidden = true;
+    }, 3000);
+  }
+};
+
+const renderChoiceList = (container, items, selected, emptyText, onChange) => {
+  container.innerHTML = '';
+  if (!items || items.length === 0) {
+    container.innerHTML = `<p class="hint">${emptyText}</p>`;
+    return;
+  }
+  items.forEach((item) => {
+    const label = document.createElement('label');
+    label.className = 'github-project-item';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = item.id;
+    checkbox.checked = selected.has(item.id);
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) selected.add(item.id);
+      else selected.delete(item.id);
+      if (onChange) onChange();
+    });
+    const span = document.createElement('span');
+    span.textContent = item.query ? `${item.name} — ${item.query}` : item.name;
+    label.appendChild(checkbox);
+    label.appendChild(span);
+    container.appendChild(label);
+  });
+};
+
+const loadTodoistSettings = () => {
+  if (!chrome?.storage?.local) return;
+  chrome.storage.local.get(
+    {
+      [STORAGE_TODOIST_TOKEN]: '',
+      [STORAGE_TODOIST_PROJECTS]: [],
+      [STORAGE_TODOIST_FILTERS]: []
+    },
+    (result) => {
+      todoistTokenInput.value = result[STORAGE_TODOIST_TOKEN] || '';
+      const projects = result[STORAGE_TODOIST_PROJECTS] || [];
+      const filters = result[STORAGE_TODOIST_FILTERS] || [];
+      selectedTodoistProjectIds = new Set(projects.map((project) => project.id));
+      selectedTodoistFilterIds = new Set(filters.map((filter) => filter.id));
+      if (projects.length) {
+        loadedTodoistProjects = projects;
+        renderChoiceList(todoistProjectsList, projects, selectedTodoistProjectIds, 'No projects found.');
+      }
+      if (filters.length) {
+        loadedTodoistFilters = filters;
+        renderChoiceList(todoistFiltersList, filters, selectedTodoistFilterIds, 'No saved filters found.');
+      }
+    }
+  );
+};
+
+todoistFetchButton.addEventListener('click', async () => {
+  const token = todoistTokenInput.value.trim();
+  if (!token) {
+    showTodoistStatus('Please enter your API token first.');
+    return;
+  }
+  todoistFetchButton.disabled = true;
+  todoistFetchButton.textContent = 'Fetching…';
+  try {
+    const [projects, filters] = await Promise.all([fetchTodoistProjects(token), fetchTodoistFilters(token)]);
+    loadedTodoistProjects = projects;
+    loadedTodoistFilters = filters;
+    renderChoiceList(todoistProjectsList, projects, selectedTodoistProjectIds, 'No active projects found.');
+    renderChoiceList(todoistFiltersList, filters, selectedTodoistFilterIds, 'No saved filters found.');
+    showTodoistStatus(`Found ${projects.length} project(s) and ${filters.length} filter(s).`, 'success');
+  } catch (err) {
+    showTodoistStatus(err.message || 'Failed to fetch Todoist.');
+  } finally {
+    todoistFetchButton.disabled = false;
+    todoistFetchButton.textContent = 'Fetch projects & filters';
+  }
+});
+
+todoistTestButton.addEventListener('click', async () => {
+  const token = todoistTokenInput.value.trim();
+  if (!token) {
+    showTodoistStatus('Please enter your API token.');
+    return;
+  }
+  todoistTestButton.disabled = true;
+  todoistTestButton.textContent = 'Testing…';
+  try {
+    const projects = await fetchTodoistProjects(token);
+    showTodoistStatus(`Connected. Found ${projects.length} project(s).`, 'success');
+  } catch (err) {
+    showTodoistStatus(err.message || 'Connection failed.');
+  } finally {
+    todoistTestButton.disabled = false;
+    todoistTestButton.textContent = 'Test connection';
+  }
+});
+
+let panelSettingsApplied = null;
+function applyPanelSettings() {
+  if (!panelSettingsApplied) {
+    panelSettingsApplied = getPanelSettings()
+      .then((settings) => {
+        githubTasksEnabledInput.checked = settings.githubTasks;
+        githubNotificationsEnabledInput.checked = settings.githubNotifications;
+        todoistTasksEnabledInput.checked = settings.todoistTasks;
+        todoistNotificationsEnabledInput.checked = settings.todoistNotifications;
+        return true;
+      })
+      .catch((err) => {
+        console.warn('Could not load panel settings', err);
+        return false;
+      });
+  }
+  return panelSettingsApplied;
+}
+
+form.addEventListener('submit', async () => {
+  const projects = loadedTodoistProjects
+    .filter((project) => selectedTodoistProjectIds.has(project.id))
+    .map((project) => ({ id: project.id, name: project.name }));
+  const filters = loadedTodoistFilters
+    .filter((filter) => selectedTodoistFilterIds.has(filter.id))
+    .map((filter) => ({ id: filter.id, name: filter.name, query: filter.query }));
+  const settingsReady = await applyPanelSettings();
+  if (chrome?.storage?.local) {
+    const payload = {
+      [STORAGE_TODOIST_TOKEN]: todoistTokenInput.value.trim(),
+      [STORAGE_TODOIST_PROJECTS]: projects,
+      [STORAGE_TODOIST_FILTERS]: filters
+    };
+    if (settingsReady) {
+      payload[STORAGE_TODOIST_TASKS_ENABLED] = todoistTasksEnabledInput.checked;
+      payload[STORAGE_TODOIST_NOTIFS_ENABLED] = todoistNotificationsEnabledInput.checked;
+    }
+    chrome.storage.local.set(payload);
+  }
+});
 
 // ── Cadence Integration ─────────────────────────────────────────────
 
@@ -739,4 +922,6 @@ form.addEventListener('submit', () => {
 initCategoriesDragAndDrop();
 loadSettings();
 loadGitHubSettings();
+loadTodoistSettings();
 loadCadenceSettings();
+applyPanelSettings();

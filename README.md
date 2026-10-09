@@ -7,13 +7,13 @@ A browser extension with a set of tools to help developers be more productive.
 - Custom new tab page with developer tools
 - Options page for configuration
 - Content scripts for enhanced browsing
-- Command palette (Ctrl+Shift+P) — search open tabs, quick links, bookmarks, Cadence tasks, GitHub issues / PRs / notifications, and history from any page
+- Command palette (Ctrl+Shift+P) — search open tabs, quick links, bookmarks, Cadence tasks, GitHub issues / PRs, Todoist tasks, notifications, and history from any page
 - Gmail "Semi-Dark" theme — dark chrome (top bar, sidebar, rails, Tasks panel) with light mail content
 - Cross-browser compatibility (Chrome, Edge, Firefox)
 
 ### Command Palette
 
-Press **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS) on any page to open the palette. Type to filter everything at once, or narrow to one type with a prefix — `t:` tabs, `l:` links and bookmarks, `c:` Cadence tasks, `i:` issues, `p:` PRs, `n:` notifications, `h:` history — or press **Tab** to cycle filters.
+Press **Ctrl+Shift+P** (**Cmd+Shift+P** on macOS) on any page to open the palette. Type to filter everything at once, or narrow to one type with a prefix — `t:` tabs, `l:` links and bookmarks, `c:` Cadence tasks, `i:` issues, `p:` PRs, `n:` notifications, `d:` Todoist, `h:` history — or press **Tab** to cycle filters.
 
 **Enter** switches to the tab if the item is already open, otherwise opens it in a new tab (or in place on the new tab page). **Shift+Enter** always opens a new tab.
 
@@ -23,7 +23,8 @@ Press **→** (or **Ctrl+K**) on any result for its actions:
 
 - **Tabs** — switch, close, show or close other tabs on the same site, move to this window or a new one, pin, mute, reload, duplicate, copy link or title
 - **Quick links, bookmarks, history** — open (here, new tab, new window), show or close every open tab on that site, copy link, remove from history
-- **GitHub issues, PRs, notifications** — open, mark notification done, show or close open tabs in that repo, copy link or `owner/repo#123` reference
+- **GitHub issues, PRs, notifications** — open, mark notification done, show or close open tabs in that repo, copy link or `owner/repo#123` reference. Notifications are one inbox for GitHub, Todoist, and later sources
+- **Todoist tasks** — open the task in Todoist
 - **Cadence tasks** — open in Cadence, start (or switch) the timer, show or close tabs mentioning the ticket key, copy key
 
 **Shift+Delete** closes the selected tab, removes a history entry, or marks a notification done. Searching tabs adds a **Close all matching tabs** row. Quick links show how many tabs are already open on their site.

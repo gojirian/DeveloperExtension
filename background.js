@@ -1,7 +1,13 @@
-/* Background service worker — periodic GitHub refresh + badge */
+/* Background service worker — periodic refresh + unread badge */
 
 if (typeof importScripts === 'function') {
-  importScripts('src/github-tasks.js', 'src/cadence-tasks.js');
+  importScripts(
+    'src/github-tasks.js',
+    'src/cadence-tasks.js',
+    'src/panel-settings.js',
+    'src/todoist-tasks.js',
+    'src/notifications.js'
+  );
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -19,32 +25,51 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
 });
 
 async function refreshAndUpdateBadge() {
-  // Check feature flags before refreshing GitHub data
-  const cadenceReady = await isCadenceConfigured();
-  if (cadenceReady) {
-    const features = await getFeatures();
-    if (!hasFeature(features, 'git-project-list') && !hasFeature(features, 'git-notifications-list')) {
-      chrome.action.setBadgeText({ text: '' });
-      return;
+  const settings = await getPanelSettings();
+  let totalUnread = 0;
+  let anySource = false;
+
+  if (settings.githubNotifications && (await isGitHubTokenConfigured())) {
+    anySource = true;
+    try {
+      const { notifications } = await refreshAndCacheTasks({ tasks: false, notifications: true });
+      totalUnread += notifications.totalUnread || 0;
+    } catch (err) {
+      console.warn('Background GitHub notification refresh failed:', err.message);
+      const cached = await getCachedNotifications();
+      totalUnread += cached?.totalUnread || 0;
     }
-  } else {
-    // Cadence not configured — skip GitHub refresh
-    chrome.action.setBadgeText({ text: '' });
-    return;
   }
 
-  const configured = await isGitHubConfigured();
-  if (!configured) {
-    chrome.action.setBadgeText({ text: '' });
-    return;
+  if (settings.todoistNotifications && (await isTodoistTokenConfigured())) {
+    anySource = true;
+    try {
+      const cache = await refreshAndCacheTodoistNotifications();
+      totalUnread += cache.totalUnread || 0;
+    } catch (err) {
+      console.warn('Background Todoist notification refresh failed:', err.message);
+      const cached = await getCachedTodoistNotifications();
+      totalUnread += cached?.totalUnread || 0;
+    }
   }
-  try {
-    const { notifications } = await refreshAndCacheTasks();
-    const count = notifications.totalUnread || 0;
-    chrome.action.setBadgeText({ text: count > 0 ? String(count) : '' });
-    chrome.action.setBadgeBackgroundColor({ color: '#6366f1' });
-  } catch (err) {
-    console.warn('Background GitHub refresh failed:', err.message);
+
+  chrome.action.setBadgeText({ text: anySource && totalUnread > 0 ? String(totalUnread) : '' });
+  if (totalUnread > 0) chrome.action.setBadgeBackgroundColor({ color: '#6366f1' });
+
+  // Keep task caches warm for the new tab and the command palette.
+  if (settings.githubTasks && (await isGitHubConfigured())) {
+    try {
+      await refreshAndCacheTasks({ tasks: true, notifications: false });
+    } catch (err) {
+      console.warn('Background GitHub task refresh failed:', err.message);
+    }
+  }
+  if (settings.todoistTasks && (await isTodoistTasksConfigured())) {
+    try {
+      await refreshAndCacheTodoistTasks();
+    } catch (err) {
+      console.warn('Background Todoist task refresh failed:', err.message);
+    }
   }
 }
 

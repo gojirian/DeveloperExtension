@@ -604,7 +604,8 @@ const openOptionsPage = () => {
 function renderTasksList(container, tasks, unreadByIssueUrl) {
   container.innerHTML = '';
   if (!tasks || tasks.length === 0) {
-    container.innerHTML = '<p class="muted">No tasks assigned to you in selected projects.</p>';
+    const filtered = githubTaskState.tasks.length > 0;
+    container.innerHTML = `<p class="muted">${filtered ? 'No tasks match this filter.' : 'No tasks assigned to you in selected projects.'}</p>`;
     return;
   }
   tasks.forEach((task) => {
@@ -639,6 +640,7 @@ function escapeHtml(str) {
 }
 
 function friendlyReason(reason) {
+  if (!reason) return '';
   const map = {
     assign: 'assigned',
     author: 'author',
@@ -648,151 +650,154 @@ function friendlyReason(reason) {
     state_change: 'status',
     subscribed: 'subscribed',
     team_mention: 'team',
-    ci_activity: 'CI'
+    ci_activity: 'CI',
+    item_assigned: 'assigned',
+    item_completed: 'completed',
+    item_uncompleted: 'reopened',
+    note_added: 'comment',
+    share_invitation_sent: 'invite',
+    share_invitation_accepted: 'joined',
+    share_invitation_rejected: 'declined'
   };
-  return map[reason] || reason;
+  return map[reason] || String(reason).replace(/_/g, ' ');
 }
 
-function renderNotifList(container, threads) {
-  container.innerHTML = '';
-  if (!threads || threads.length === 0) {
-    container.innerHTML = '<p class="muted">No notifications.</p>';
-    return;
-  }
-  threads.forEach((thread) => {
-    const card = document.createElement('div');
-    card.className = 'notif-card' + (thread.unread ? ' unread' : '');
+function escapeAttr(str) {
+  return escapeHtml(str).replace(/"/g, '&quot;');
+}
 
-    const author = thread.commentAuthor ? escapeHtml(thread.commentAuthor) : '';
-    const body = thread.commentBody ? escapeHtml(thread.commentBody) : '';
-    const time = thread.commentedAt || thread.updatedAt;
-    const timeStr = time ? formatRelativeTime(new Date(time).getTime()) : '';
-
-    card.innerHTML = `
-      <div class="notif-top-row">
-        <a class="notif-subject" href="${escapeHtml(thread.htmlUrl)}" target="_blank" rel="noopener">${escapeHtml(thread.subjectTitle)}</a>
-        <button class="notif-done-btn" data-thread-id="${escapeHtml(thread.id)}" type="button" title="Mark as done">Done</button>
-      </div>
-      <div class="notif-meta">
-        ${author ? `<span class="notif-author">@${author}</span>` : ''}
-        <span class="notif-reason">${friendlyReason(thread.reason)}</span>
-        ${timeStr ? `<span>${timeStr}</span>` : ''}
-      </div>
-      ${body ? `<p class="notif-body">${body}</p>` : ''}
-      <span class="notif-repo">${escapeHtml(thread.repoFullName)}</span>
-    `;
-
-    card.querySelector('.notif-done-btn').addEventListener('click', async (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      btn.textContent = '...';
-      try {
-        await markNotificationDone(thread.id);
-        card.remove();
-        // Update count
-        const remaining = container.querySelectorAll('.notif-card').length;
-        const countEl = document.getElementById('notif-count');
-        if (countEl) countEl.textContent = remaining > 0 ? `${remaining} total` : '';
-        if (remaining === 0) {
-          container.innerHTML = '<p class="muted">No notifications.</p>';
-        }
-      } catch (err) {
-        console.warn('Failed to mark notification done:', err);
-        btn.disabled = false;
-        btn.textContent = 'Done';
-      }
-    });
-
-    container.appendChild(card);
+function markRailDividers() {
+  const panels = document.querySelectorAll('#side-rail > .rail-panel');
+  let seen = false;
+  panels.forEach((panel) => {
+    const visible = !panel.hidden;
+    panel.classList.toggle('rail-divided', visible && seen);
+    if (visible) seen = true;
   });
 }
 
-function updateNotifPanel(notifications) {
-  const section = document.getElementById('github-notif-section');
-  const listEl = document.getElementById('notif-list');
-  const countEl = document.getElementById('notif-count');
-  const updatedEl = document.getElementById('notif-updated');
-  if (!section || !listEl) return;
-
-  section.hidden = false;
-  const threads = notifications.threads || [];
-  renderNotifList(listEl, threads);
-  const unread = notifications.totalUnread || 0;
-  countEl.textContent = unread > 0 ? `${unread} unread` : `${threads.length} total`;
-  updatedEl.textContent = notifications.lastFetched ? formatRelativeTime(notifications.lastFetched) : '';
+function syncSideRail() {
+  const rail = document.getElementById('side-rail');
+  if (!rail) return;
+  const anyVisible = [...rail.querySelectorAll(':scope > .rail-panel')].some((panel) => !panel.hidden);
+  rail.hidden = !anyVisible;
+  markRailDividers();
 }
 
-async function initGitHubTasks({ showNotifications = true } = {}) {
+let githubTaskState = { tasks: [], unread: {} };
+
+function githubView() {
+  return {
+    project: document.getElementById('github-tasks-project')?.value || 'all',
+    query: (document.getElementById('github-tasks-filter')?.value || '').trim().toLowerCase()
+  };
+}
+
+function visibleGithubTasks(tasks) {
+  const { project, query } = githubView();
+  return (tasks || []).filter((task) => {
+    if (project !== 'all' && task.projectTitle !== project) return false;
+    if (!query) return true;
+    const haystack = [task.title, task.repoFullName, task.status, task.projectTitle, task.issueNumber]
+      .filter((part) => part != null && part !== '')
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+function fillGithubProjectFilter(tasks) {
+  const select = document.getElementById('github-tasks-project');
+  const filters = document.getElementById('github-tasks-filters');
+  if (!select || !filters) return;
+  const current = select.value || 'all';
+  const projects = [...new Set((tasks || []).map((task) => task.projectTitle).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  select.innerHTML =
+    '<option value="all">All projects</option>' +
+    projects.map((project) => `<option value="${escapeAttr(project)}">${escapeHtml(project)}</option>`).join('');
+  select.value = current === 'all' || projects.includes(current) ? current : 'all';
+  select.hidden = projects.length < 2;
+  filters.hidden = false;
+}
+
+function paintGitHubTasks() {
+  const listEl = document.getElementById('github-tasks-list');
+  const countEl = document.getElementById('github-tasks-count');
+  if (!listEl) return;
+  const visible = visibleGithubTasks(githubTaskState.tasks);
+  renderTasksList(listEl, visible, githubTaskState.unread);
+  if (!countEl) return;
+  const total = githubTaskState.tasks.length;
+  if (visible.length !== total) {
+    countEl.textContent = `${visible.length} of ${total}`;
+  } else {
+    countEl.textContent = `${total} task${total !== 1 ? 's' : ''}`;
+  }
+}
+
+function setGitHubTasks(tasks, unreadByIssueUrl, updatedLabel) {
+  githubTaskState = { tasks: tasks || [], unread: unreadByIssueUrl || {} };
+  fillGithubProjectFilter(githubTaskState.tasks);
+  paintGitHubTasks();
+  const updatedEl = document.getElementById('github-tasks-updated');
+  if (updatedEl && updatedLabel != null) updatedEl.textContent = updatedLabel;
+}
+
+async function initGitHubTasks() {
   const section = document.getElementById('github-tasks-section');
   const listEl = document.getElementById('github-tasks-list');
   const errorEl = document.getElementById('github-tasks-error');
   const unconfiguredEl = document.getElementById('github-tasks-unconfigured');
-  const countEl = document.getElementById('github-tasks-count');
-  const updatedEl = document.getElementById('github-tasks-updated');
   const refreshBtn = document.getElementById('github-tasks-refresh');
   const openOptionsBtn = document.getElementById('github-open-options');
-
+  const projectSelect = document.getElementById('github-tasks-project');
+  const filterInput = document.getElementById('github-tasks-filter');
   if (!section) return;
 
+  section.hidden = false;
   const configured = await isGitHubConfigured();
   if (!configured) {
-    section.hidden = false;
     unconfiguredEl.hidden = false;
     listEl.hidden = true;
-    if (openOptionsBtn) {
-      openOptionsBtn.addEventListener('click', openOptionsPage);
-    }
+    if (openOptionsBtn) openOptionsBtn.addEventListener('click', openOptionsPage);
     return;
   }
 
-  section.hidden = false;
   unconfiguredEl.hidden = true;
+  const repaint = () => paintGitHubTasks();
+  if (projectSelect) projectSelect.addEventListener('change', repaint);
+  if (filterInput) filterInput.addEventListener('input', repaint);
 
-  // Show cached data immediately
-  const cachedTasks = await getCachedTasks();
-  const cachedNotifs = await getCachedNotifications();
-  if (cachedTasks && cachedTasks.tasks) {
-    renderTasksList(listEl, cachedTasks.tasks, cachedNotifs?.unreadByIssueUrl || {});
-    countEl.textContent = `${cachedTasks.tasks.length} task${cachedTasks.tasks.length !== 1 ? 's' : ''}`;
-    updatedEl.textContent = formatRelativeTime(cachedTasks.lastFetched);
-  }
-  if (showNotifications && cachedNotifs) {
-    updateNotifPanel(cachedNotifs);
-  }
+  const showCached = async () => {
+    const cachedTasks = await getCachedTasks();
+    const cachedNotifs = await getCachedNotifications();
+    if (!cachedTasks?.tasks) return null;
+    setGitHubTasks(cachedTasks.tasks, cachedNotifs?.unreadByIssueUrl || {}, formatRelativeTime(cachedTasks.lastFetched));
+    return cachedTasks;
+  };
 
-  // Skip fetch if both caches are fresh and have data
-  const notifCacheValid = !showNotifications || (cachedNotifs && cachedNotifs.threads && cachedNotifs.threads.length > 0);
-  if (isCacheFresh(cachedTasks) && notifCacheValid) return;
-
-  // Fetch fresh data
-  try {
-    const { tasks, notifications } = await refreshAndCacheTasks();
-    renderTasksList(listEl, tasks, notifications.unreadByIssueUrl || {});
-    countEl.textContent = `${tasks.length} task${tasks.length !== 1 ? 's' : ''}`;
-    updatedEl.textContent = 'just now';
-    errorEl.hidden = true;
-    if (showNotifications) updateNotifPanel(notifications);
-  } catch (err) {
-    if (!cachedTasks) {
-      errorEl.hidden = false;
-      errorEl.textContent = err.message || 'Failed to load GitHub tasks.';
-      listEl.innerHTML = '';
+  const cached = await showCached();
+  if (!isCacheFresh(cached)) {
+    try {
+      const { tasks, notifications } = await refreshAndCacheTasks({ tasks: true, notifications: false });
+      setGitHubTasks(tasks, notifications.unreadByIssueUrl || {}, 'just now');
+      errorEl.hidden = true;
+    } catch (err) {
+      if (!cached) {
+        errorEl.hidden = false;
+        errorEl.textContent = err.message || 'Failed to load GitHub tasks.';
+        listEl.innerHTML = '';
+      }
     }
   }
 
-  // Manual refresh — GitHub tasks
   if (refreshBtn) {
     refreshBtn.addEventListener('click', async () => {
       refreshBtn.disabled = true;
       try {
-        const { tasks, notifications } = await refreshAndCacheTasks();
-        renderTasksList(listEl, tasks, notifications.unreadByIssueUrl || {});
-        countEl.textContent = `${tasks.length} task${tasks.length !== 1 ? 's' : ''}`;
-        updatedEl.textContent = 'just now';
+        const { tasks, notifications } = await refreshAndCacheTasks({ tasks: true, notifications: false });
+        setGitHubTasks(tasks, notifications.unreadByIssueUrl || {}, 'just now');
         errorEl.hidden = true;
-        if (showNotifications) updateNotifPanel(notifications);
       } catch (err) {
         errorEl.hidden = false;
         errorEl.textContent = err.message || 'Failed to refresh.';
@@ -801,23 +806,356 @@ async function initGitHubTasks({ showNotifications = true } = {}) {
       }
     });
   }
+}
 
-  // Manual refresh — Notifications
-  const notifRefreshBtn = document.getElementById('notif-refresh');
-  if (notifRefreshBtn) {
-    notifRefreshBtn.addEventListener('click', async () => {
-      notifRefreshBtn.disabled = true;
+// ── Todoist tasks ────────────────────────────────────────────────────
+
+const STORAGE_TODOIST_VIEW = 'todoistTaskView';
+let todoistTaskState = { tasks: [], filters: [] };
+
+function todoistView() {
+  return {
+    view: document.getElementById('todoist-tasks-view')?.value || 'all',
+    query: (document.getElementById('todoist-tasks-filter')?.value || '').trim().toLowerCase()
+  };
+}
+
+function todoistDueIsOverdue(dueDate) {
+  if (!dueDate) return false;
+  const day = String(dueDate).slice(0, 10);
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  return day < local;
+}
+
+function visibleTodoistTasks(tasks) {
+  const { view, query } = todoistView();
+  return (tasks || []).filter((task) => {
+    if (view.startsWith('project:') && task.projectId !== view.slice('project:'.length)) return false;
+    if (view.startsWith('filter:') && !(task.filterIds || []).includes(view.slice('filter:'.length))) return false;
+    if (!query) return true;
+    const haystack = [task.content, task.description, task.projectName, task.dueString, ...(task.labels || [])]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(query);
+  });
+}
+
+function fillTodoistViewFilter(tasks, filters) {
+  const select = document.getElementById('todoist-tasks-view');
+  const filterWrap = document.getElementById('todoist-tasks-filters');
+  if (!select || !filterWrap) return;
+  const current = select.dataset.pendingView || select.value || 'all';
+  delete select.dataset.pendingView;
+  const projects = [];
+  const seenProjects = new Set();
+  (tasks || []).forEach((task) => {
+    if (!task.projectId || seenProjects.has(task.projectId)) return;
+    seenProjects.add(task.projectId);
+    projects.push({ id: task.projectId, name: task.projectName || 'Project' });
+  });
+  projects.sort((a, b) => a.name.localeCompare(b.name));
+
+  const projectOptions = projects
+    .map((project) => `<option value="project:${escapeAttr(project.id)}">${escapeHtml(project.name)}</option>`)
+    .join('');
+  const filterOptions = (filters || [])
+    .map((filter) => `<option value="filter:${escapeAttr(filter.id)}">${escapeHtml(filter.name)}</option>`)
+    .join('');
+  select.innerHTML =
+    '<option value="all">All tasks</option>' +
+    (projectOptions ? `<optgroup label="Projects">${projectOptions}</optgroup>` : '') +
+    (filterOptions ? `<optgroup label="Filters">${filterOptions}</optgroup>` : '');
+
+  const valid = current === 'all' || [...select.options].some((option) => option.value === current);
+  select.value = valid ? current : 'all';
+  select.hidden = projects.length < 2 && !(filters || []).length;
+  filterWrap.hidden = false;
+}
+
+function renderTodoistList(container, tasks) {
+  container.innerHTML = '';
+  if (!tasks || tasks.length === 0) {
+    const filtered = todoistTaskState.tasks.length > 0;
+    container.innerHTML = `<p class="muted">${filtered ? 'No tasks match this filter.' : 'No tasks in the projects and filters you selected.'}</p>`;
+    return;
+  }
+  tasks.forEach((task) => {
+    const card = document.createElement('a');
+    card.className = 'github-task-card';
+    card.href = task.url;
+    card.target = '_blank';
+    card.rel = 'noopener';
+    const priority = todoistPriorityLabel(task.priority);
+    const prioritySlug = priority.toLowerCase();
+    const overdue = todoistDueIsOverdue(task.dueDate);
+    const where = task.projectName || 'Todoist';
+    card.innerHTML = `
+      <span class="github-task-title">${escapeHtml(task.content)}</span>
+      <span class="github-task-repo">${escapeHtml(where)}${task.dueString ? ` · <span class="task-due${overdue ? ' is-overdue' : ''}">${escapeHtml(task.dueString)}</span>` : ''}</span>
+      <div class="github-task-badges">
+        <span class="github-task-status" data-priority="${prioritySlug}">${priority}</span>
+        ${(task.labels || []).slice(0, 3).map((label) => `<span class="github-task-comments">${escapeHtml(label)}</span>`).join('')}
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+function paintTodoistTasks() {
+  const listEl = document.getElementById('todoist-tasks-list');
+  const countEl = document.getElementById('todoist-tasks-count');
+  if (!listEl) return;
+  const visible = visibleTodoistTasks(todoistTaskState.tasks);
+  renderTodoistList(listEl, visible);
+  if (!countEl) return;
+  const total = todoistTaskState.tasks.length;
+  countEl.textContent = visible.length !== total ? `${visible.length} of ${total}` : `${total} task${total !== 1 ? 's' : ''}`;
+}
+
+function setTodoistTasks(tasks, filters, updatedLabel) {
+  todoistTaskState = { tasks: tasks || [], filters: filters || todoistTaskState.filters };
+  fillTodoistViewFilter(todoistTaskState.tasks, todoistTaskState.filters);
+  paintTodoistTasks();
+  const updatedEl = document.getElementById('todoist-tasks-updated');
+  if (updatedEl && updatedLabel != null) updatedEl.textContent = updatedLabel;
+}
+
+async function initTodoistTasks() {
+  const section = document.getElementById('todoist-tasks-section');
+  const listEl = document.getElementById('todoist-tasks-list');
+  const errorEl = document.getElementById('todoist-tasks-error');
+  const unconfiguredEl = document.getElementById('todoist-tasks-unconfigured');
+  const refreshBtn = document.getElementById('todoist-tasks-refresh');
+  const openOptionsBtn = document.getElementById('todoist-open-options');
+  const viewSelect = document.getElementById('todoist-tasks-view');
+  const filterInput = document.getElementById('todoist-tasks-filter');
+  if (!section) return;
+
+  section.hidden = false;
+  const configured = await isTodoistTasksConfigured();
+  if (!configured) {
+    unconfiguredEl.hidden = false;
+    listEl.hidden = true;
+    if (openOptionsBtn) openOptionsBtn.addEventListener('click', openOptionsPage);
+    return;
+  }
+
+  unconfiguredEl.hidden = true;
+  const cfg = await getTodoistConfig();
+  todoistTaskState.filters = cfg.filters || [];
+  if (viewSelect) {
+    const stored = await storageGet({ [STORAGE_TODOIST_VIEW]: 'all' });
+    viewSelect.dataset.pendingView = stored[STORAGE_TODOIST_VIEW] || 'all';
+    viewSelect.addEventListener('change', () => {
+      storageSet({ [STORAGE_TODOIST_VIEW]: viewSelect.value });
+      paintTodoistTasks();
+    });
+  }
+  if (filterInput) filterInput.addEventListener('input', () => paintTodoistTasks());
+
+  const cached = await getCachedTodoistTasks();
+  if (cached?.tasks) setTodoistTasks(cached.tasks, cfg.filters, formatRelativeTime(cached.lastFetched));
+  if (!isTodoistCacheFresh(cached)) {
+    try {
+      const fresh = await refreshAndCacheTodoistTasks();
+      setTodoistTasks(fresh.tasks, cfg.filters, 'just now');
+      errorEl.hidden = true;
+    } catch (err) {
+      if (!cached) {
+        errorEl.hidden = false;
+        errorEl.textContent = err.message || 'Failed to load Todoist tasks.';
+        listEl.innerHTML = '';
+      }
+    }
+  }
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', async () => {
+      refreshBtn.disabled = true;
       try {
-        const { tasks, notifications } = await refreshAndCacheTasks();
-        renderTasksList(listEl, tasks, notifications.unreadByIssueUrl || {});
-        countEl.textContent = `${tasks.length} task${tasks.length !== 1 ? 's' : ''}`;
-        updatedEl.textContent = 'just now';
+        const fresh = await refreshAndCacheTodoistTasks();
+        const latest = await getTodoistConfig();
+        setTodoistTasks(fresh.tasks, latest.filters, 'just now');
         errorEl.hidden = true;
-        if (showNotifications) updateNotifPanel(notifications);
+      } catch (err) {
+        errorEl.hidden = false;
+        errorEl.textContent = err.message || 'Failed to refresh.';
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    });
+  }
+}
+
+// ── Global notifications ─────────────────────────────────────────────
+
+const STORAGE_NOTIF_SOURCE = 'notificationSourceFilter';
+let notificationState = { items: [], sources: [] };
+
+function notificationSourceFilter() {
+  return document.getElementById('notif-source-filter')?.value || 'all';
+}
+
+function visibleNotifications(items) {
+  const source = notificationSourceFilter();
+  if (!source || source === 'all') return items || [];
+  return (items || []).filter((item) => item.source === source);
+}
+
+function fillNotificationSourceFilter(sources) {
+  const select = document.getElementById('notif-source-filter');
+  const wrap = document.getElementById('notif-filters');
+  if (!select || !wrap) return;
+  const current = select.value || 'all';
+  select.innerHTML =
+    '<option value="all">All sources</option>' +
+    sources.map((source) => `<option value="${escapeAttr(source.id)}">${escapeHtml(source.label)}</option>`).join('');
+  select.value = current === 'all' || sources.some((source) => source.id === current) ? current : 'all';
+  select.hidden = sources.length < 2;
+  wrap.hidden = sources.length < 2;
+}
+
+function renderNotifList(container, items) {
+  container.innerHTML = '';
+  if (!items || items.length === 0) {
+    const filtered = notificationSourceFilter() !== 'all' && notificationState.items.length > 0;
+    container.innerHTML = `<p class="muted">${filtered ? 'No notifications from this source.' : 'No notifications.'}</p>`;
+    return;
+  }
+  items.forEach((item) => {
+    const card = document.createElement('div');
+    card.className = 'notif-card' + (item.unread ? ' unread' : '');
+    const timeStr = item.updatedAt ? formatRelativeTime(item.updatedAt) : '';
+    card.innerHTML = `
+      <div class="notif-top-row">
+        <span class="notif-source" data-source="${escapeAttr(item.source)}">${escapeHtml(item.sourceLabel)}</span>
+        <a class="notif-subject" href="${escapeAttr(item.url)}" target="_blank" rel="noopener">${escapeHtml(item.title)}</a>
+        <button class="notif-done-btn" type="button" title="Mark as done">Done</button>
+      </div>
+      <div class="notif-meta">
+        ${item.author ? `<span class="notif-author">@${escapeHtml(item.author)}</span>` : ''}
+        ${item.reason ? `<span class="notif-reason">${escapeHtml(friendlyReason(item.reason))}</span>` : ''}
+        ${timeStr ? `<span>${timeStr}</span>` : ''}
+      </div>
+      ${item.body ? `<p class="notif-body">${escapeHtml(item.body)}</p>` : ''}
+      ${item.context ? `<span class="notif-repo">${escapeHtml(item.context)}</span>` : ''}
+    `;
+
+    card.querySelector('.notif-done-btn').addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const btn = event.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '...';
+      try {
+        await markGlobalNotificationDone(item.id);
+        notificationState.items = notificationState.items.filter((entry) => entry.id !== item.id);
+        paintNotifications();
+      } catch (err) {
+        console.warn('Failed to mark notification done:', err);
+        btn.disabled = false;
+        btn.textContent = 'Done';
+      }
+    });
+    container.appendChild(card);
+  });
+}
+
+function paintNotifications() {
+  const listEl = document.getElementById('notif-list');
+  const countEl = document.getElementById('notif-count');
+  if (!listEl) return;
+  const visible = visibleNotifications(notificationState.items);
+  renderNotifList(listEl, visible);
+  if (!countEl) return;
+  const unread = visible.filter((item) => item.unread).length;
+  const totalUnread = notificationState.items.filter((item) => item.unread).length;
+  if (visible.length !== notificationState.items.length && totalUnread !== unread) {
+    countEl.textContent = unread > 0 ? `${unread} unread` : `${visible.length} shown`;
+  } else {
+    countEl.textContent = unread > 0 ? `${unread} unread` : `${visible.length} total`;
+  }
+}
+
+function setNotifications(items, sources, updatedLabel) {
+  notificationState = { items: items || [], sources: sources || notificationState.sources };
+  fillNotificationSourceFilter(notificationState.sources);
+  paintNotifications();
+  const updatedEl = document.getElementById('notif-updated');
+  if (updatedEl && updatedLabel != null) updatedEl.textContent = updatedLabel;
+}
+
+async function initGlobalNotifications() {
+  const section = document.getElementById('notif-section');
+  const listEl = document.getElementById('notif-list');
+  const unconfiguredEl = document.getElementById('notif-unconfigured');
+  const refreshBtn = document.getElementById('notif-refresh');
+  const sourceSelect = document.getElementById('notif-source-filter');
+  const openOptionsBtn = document.getElementById('notif-open-options');
+  if (!section) return;
+
+  section.hidden = false;
+  const sources = (await enabledNotificationSources()).map((source) => ({ id: source.id, label: source.label }));
+  notificationState.sources = sources;
+
+  const configured = [];
+  for (const source of await enabledNotificationSources()) {
+    if (await source.isConfigured()) configured.push(source);
+  }
+  if (!configured.length) {
+    unconfiguredEl.hidden = false;
+    listEl.hidden = true;
+    if (openOptionsBtn) openOptionsBtn.addEventListener('click', openOptionsPage);
+    return;
+  }
+
+  unconfiguredEl.hidden = true;
+  if (sourceSelect) {
+    const stored = await storageGet({ [STORAGE_NOTIF_SOURCE]: 'all' });
+    fillNotificationSourceFilter(sources);
+    if ([...sourceSelect.options].some((option) => option.value === stored[STORAGE_NOTIF_SOURCE])) {
+      sourceSelect.value = stored[STORAGE_NOTIF_SOURCE];
+    }
+    sourceSelect.addEventListener('change', () => {
+      storageSet({ [STORAGE_NOTIF_SOURCE]: sourceSelect.value });
+      paintNotifications();
+    });
+  }
+
+  const cached = await getCachedNotificationItems();
+  if (cached.length) setNotifications(cached, sources, null);
+
+  const settings = await getPanelSettings();
+  const githubFresh =
+    !settings.githubNotifications ||
+    !(await isGitHubTokenConfigured()) ||
+    isCacheFresh(await getCachedNotifications());
+  const todoistFresh =
+    !settings.todoistNotifications ||
+    !(await isTodoistTokenConfigured()) ||
+    isTodoistCacheFresh(await getCachedTodoistNotifications());
+  if (!cached.length || !githubFresh || !todoistFresh) {
+    try {
+      const { items } = await refreshNotificationSources();
+      setNotifications(items, sources, 'just now');
+    } catch (err) {
+      console.warn('Notification refresh failed:', err);
+      if (!cached.length) listEl.innerHTML = `<p class="muted">${escapeHtml(err.message || 'Failed to load notifications.')}</p>`;
+    }
+  }
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', async () => {
+      refreshBtn.disabled = true;
+      try {
+        const { items } = await refreshNotificationSources();
+        setNotifications(items, sources, 'just now');
       } catch (err) {
         console.warn('Notification refresh failed:', err);
       } finally {
-        notifRefreshBtn.disabled = false;
+        refreshBtn.disabled = false;
       }
     });
   }
@@ -1240,7 +1578,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   void renderBookmarksNav();
   void initCadenceTasks();
 
-  // Gate GitHub panels on Cadence feature flags
   const cadenceReady = await isCadenceConfigured();
   if (cadenceReady) {
     const features = await getFeatures();
@@ -1249,17 +1586,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (welcomeEl && firstName) {
       welcomeEl.textContent = `Welcome, ${firstName}`;
     }
-    const showTasks = hasFeature(features, 'git-project-list');
-    const showNotifs = hasFeature(features, 'git-notifications-list');
-    if (showTasks || showNotifs) {
-      void initGitHubTasks({ showNotifications: showNotifs });
-    }
-    if (!showTasks) {
-      // Hide the tasks panel entirely if flag is absent
-      const tasksSection = document.getElementById('github-tasks-section');
-      if (tasksSection) tasksSection.hidden = true;
-    }
   }
+
+  const panels = await getPanelSettings();
+  const showPanel = (id, on) => {
+    const section = document.getElementById(id);
+    if (section) section.hidden = !on;
+  };
+  showPanel('github-tasks-section', panels.githubTasks);
+  showPanel('todoist-tasks-section', panels.todoistTasks);
+  showPanel('notif-section', panels.githubNotifications || panels.todoistNotifications);
+  syncSideRail();
+  if (panels.githubTasks) void initGitHubTasks();
+  if (panels.todoistTasks) void initTodoistTasks();
+  if (panels.githubNotifications || panels.todoistNotifications) void initGlobalNotifications();
 
   // Refresh all data — clear every cache key and reload
   const refreshAllBtn = document.getElementById('refresh-all');
@@ -1271,7 +1611,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           cadenceTasksCache: null,
           cadenceFeatures: null,
           githubTasksCache: null,
-          githubNotificationsCache: null
+          githubNotificationsCache: null,
+          todoistTasksCache: null,
+          todoistNotificationsCache: null
         });
         location.reload();
       } catch (err) {

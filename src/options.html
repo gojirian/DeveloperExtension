@@ -20,7 +20,7 @@
         padding: 32px 16px;
       }
       main {
-        width: min(520px, 95vw);
+        width: min(640px, 95vw);
         background: var(--color-canvas-overlay, #ffffff);
         border-radius: 18px;
         padding: 28px 32px;
@@ -58,6 +58,17 @@
         gap: 8px;
         font-weight: 600;
         font-size: 0.95rem;
+      }
+      label.check-row {
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        font-weight: 600;
+      }
+      label.check-row input {
+        width: 16px;
+        height: 16px;
+        margin: 0;
       }
       input[type="url"],
       input[type="text"],
@@ -336,6 +347,15 @@
           <header>
             <h2>GitHub Integration</h2>
           </header>
+          <label class="check-row">
+            <input type="checkbox" id="github-tasks-enabled" />
+            Show GitHub tasks
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="github-notifications-enabled" />
+            Include GitHub in notifications
+          </label>
+          <p class="hint">Turn these on independently of Todoist. Notifications from every enabled source share one panel. Until you save a choice here, GitHub follows your Cadence feature flags.</p>
           <label>
             Personal Access Token
             <input type="password" id="github-token" placeholder="ghp_xxxxxxxxxxxx" spellcheck="false" autocomplete="off" />
@@ -360,6 +380,43 @@
             <button type="button" class="add-app" id="github-fetch-projects">Fetch Projects</button>
           </div>
           <p id="github-status" class="github-status-msg" hidden></p>
+        </section>
+        <section>
+          <header>
+            <h2>Todoist Integration</h2>
+          </header>
+          <label class="check-row">
+            <input type="checkbox" id="todoist-tasks-enabled" />
+            Show Todoist tasks
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="todoist-notifications-enabled" />
+            Include Todoist in notifications
+          </label>
+          <label>
+            API token
+            <input type="password" id="todoist-token" placeholder="todoist api token" spellcheck="false" autocomplete="off" />
+          </label>
+          <p class="hint">
+            Create a token in Todoist under <a href="https://app.todoist.com/app/settings/integrations/developer" target="_blank" rel="noopener">Settings → Integrations → Developer</a>.
+          </p>
+          <div>
+            <label>Projects to show</label>
+            <div id="todoist-projects-list" class="apps-list">
+              <p class="hint">Enter your API token, then fetch projects and filters.</p>
+            </div>
+          </div>
+          <div>
+            <label>Filters to show</label>
+            <div id="todoist-filters-list" class="apps-list">
+              <p class="hint">Saved Todoist filters, such as Today or anything you create. The new tab can narrow this list further.</p>
+            </div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="add-app" id="todoist-fetch">Fetch projects &amp; filters</button>
+            <button type="button" class="add-app" id="todoist-test-connection">Test connection</button>
+          </div>
+          <p id="todoist-status" class="github-status-msg" hidden></p>
         </section>
         <section>
           <header>
@@ -435,6 +492,8 @@
     </template>
     <script src="github-tasks.js"></script>
     <script src="cadence-tasks.js"></script>
+    <script src="panel-settings.js"></script>
+    <script src="todoist-tasks.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

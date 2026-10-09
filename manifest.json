@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Cadence Tab",
-  "description": "Your developer dashboard — Cadence time tracking, GitHub tasks, bookmarks, and quick links in every new tab.",
+  "description": "Your developer dashboard — Cadence time tracking, GitHub and Todoist tasks, notifications, bookmarks, and quick links in every new tab.",
   "version": "1.0.0",
   "icons": {
     "16": "icons/icon-16.png",
@@ -19,7 +19,7 @@
     }
   },
   "permissions": ["tabs", "windows", "bookmarks", "storage", "alarms", "scripting", "activeTab", "history", "favicon"],
-  "host_permissions": ["https://api.github.com/*", "https://withcadence.online/*"],
+  "host_permissions": ["https://api.github.com/*", "https://api.todoist.com/*", "https://withcadence.online/*"],
   "background": {
     "service_worker": "background.js"
   },

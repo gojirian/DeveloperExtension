@@ -46,6 +46,11 @@ async function isGitHubConfigured() {
   return !!(cfg.token && cfg.username && cfg.projects && cfg.projects.length > 0);
 }
 
+async function isGitHubTokenConfigured() {
+  const cfg = await getGitHubConfig();
+  return !!cfg.token;
+}
+
 // ── GraphQL ──────────────────────────────────────────────────────────
 
 async function graphqlRequest(token, query, variables = {}) {
@@ -372,37 +377,47 @@ function isCacheFresh(cache) {
   return Date.now() - cache.lastFetched < CACHE_FRESH_MS;
 }
 
-async function refreshAndCacheTasks() {
-  const cfg = await getGitHubConfig();
-  if (!cfg.token || !cfg.username || !cfg.projects?.length) {
-    throw new Error('GitHub not configured');
-  }
+function emptyGitHubNotifications(lastFetched = 0) {
+  return { lastFetched, unreadByIssueUrl: {}, totalUnread: 0, lastModified: '', threads: [] };
+}
 
-  // Fetch tasks and notifications in parallel
-  // Skip conditional request if cache is missing threads (old format)
+// tasks / notifications default to true so existing callers still refresh both.
+// Pass { tasks: false } or { notifications: false } to refresh just one side.
+async function refreshAndCacheTasks({ tasks: wantTasks = true, notifications: wantNotifs = true } = {}) {
+  const cfg = await getGitHubConfig();
+  const canTasks = !!(wantTasks && cfg.token && cfg.username && cfg.projects?.length);
+  const canNotifs = !!(wantNotifs && cfg.token);
+  if (!canTasks && !canNotifs) throw new Error('GitHub not configured');
+
   const cachedNotifs = await getCachedNotifications();
   const useLastModified = cachedNotifs?.threads?.length > 0 ? cachedNotifs.lastModified : null;
   const [tasks, notifResult] = await Promise.all([
-    fetchAssignedTasks(cfg.token, cfg.username, cfg.projects),
-    fetchNotifications(cfg.token, useLastModified)
+    canTasks ? fetchAssignedTasks(cfg.token, cfg.username, cfg.projects) : Promise.resolve(null),
+    canNotifs ? fetchNotifications(cfg.token, useLastModified) : Promise.resolve(undefined)
   ]);
 
-  const tasksCache = { lastFetched: Date.now(), tasks };
-
-  // If notifResult is null (304 not modified), keep existing cache
-  let notifications;
-  if (notifResult) {
-    notifications = { lastFetched: Date.now(), ...notifResult };
-    await storageSet({
-      [STORAGE_GITHUB_TASKS_CACHE]: tasksCache,
-      [STORAGE_GITHUB_NOTIF_CACHE]: notifications
-    });
+  const writes = {};
+  let tasksOut = tasks;
+  if (canTasks) {
+    writes[STORAGE_GITHUB_TASKS_CACHE] = { lastFetched: Date.now(), tasks };
   } else {
-    notifications = cachedNotifs || { lastFetched: Date.now(), unreadByIssueUrl: {}, totalUnread: 0, lastModified: '', threads: [] };
-    await storageSet({ [STORAGE_GITHUB_TASKS_CACHE]: tasksCache });
+    const cachedTasks = await getCachedTasks();
+    tasksOut = cachedTasks?.tasks || [];
   }
 
-  return { tasks, notifications };
+  let notifications;
+  if (!canNotifs) {
+    notifications = cachedNotifs || emptyGitHubNotifications();
+  } else if (notifResult) {
+    notifications = { lastFetched: Date.now(), ...notifResult };
+    writes[STORAGE_GITHUB_NOTIF_CACHE] = notifications;
+  } else {
+    // 304 Not Modified — keep the cached thread list.
+    notifications = cachedNotifs || emptyGitHubNotifications(Date.now());
+  }
+
+  if (Object.keys(writes).length) await storageSet(writes);
+  return { tasks: tasksOut || [], notifications };
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────

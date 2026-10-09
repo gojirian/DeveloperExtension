@@ -2,7 +2,7 @@
 
 **Last updated:** 2026-04-12
 
-Cadence Tab is a browser extension that replaces your new tab page with a developer dashboard featuring Cadence time tracking, GitHub tasks, bookmarks, and quick links.
+Cadence Tab is a browser extension that replaces your new tab page with a developer dashboard featuring Cadence time tracking, GitHub and Todoist tasks, notifications, bookmarks, and quick links.
 
 ## Data Collection
 
@@ -18,6 +18,7 @@ When you provide API tokens in Settings, the extension communicates with:
 
 - **Cadence API** (`withcadence.online`) — to fetch your tasks, active timer, and feature flags. Your Cadence bearer token is sent only to this service.
 - **GitHub API** (`api.github.com`) — to fetch project tasks and notifications. Your GitHub personal access token is sent only to this service.
+- **Todoist API** (`api.todoist.com`) — to fetch projects, filters, tasks, and live notifications. Your Todoist API token is sent only to this service.
 
 No data is sent to any other server or third party.
 
@@ -31,6 +32,7 @@ No data is sent to any other server or third party.
 | `storage` | Persist your settings and cached data locally |
 | `alarms` | Periodically refresh task data in the background |
 | Host: `api.github.com` | Fetch GitHub project tasks and notifications |
+| Host: `api.todoist.com` | Fetch Todoist projects, filters, tasks, and notifications |
 | Host: `withcadence.online` | Fetch Cadence tasks, timer status, and feature flags |
 
 ## Content Script
