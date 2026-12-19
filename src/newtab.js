@@ -304,7 +304,7 @@ const renderDashboardItems = (items) => {
     itemDiv.className = 'dashboard-item';
 
     const button = document.createElement('button');
-    button.className = 'pill-button';
+    button.className = 'dashboard-button';
     button.type = 'button';
     button.textContent = item.name;
     button.addEventListener('click', async () => {
@@ -1177,29 +1177,6 @@ function getTimerElapsedSeconds(timer) {
   return Math.floor((Date.now() - new Date(timer.started_at).getTime()) / 1000);
 }
 
-function renderCadenceActiveTimer(container, timer) {
-  if (!timer) {
-    container.hidden = true;
-    return;
-  }
-  container.hidden = false;
-  const key = timer.jira_key || '';
-  const title = timer.title || key;
-  const elapsed = timer.started_at ? formatElapsedTime(timer.started_at) : '';
-
-  container.innerHTML = `
-    <span class="cadence-timer-label">&#x23F1; Timer Active</span>
-    <span class="cadence-timer-task">${escapeHtml(title)}${key && key !== title ? ' (' + escapeHtml(key) + ')' : ''}</span>
-    <div class="cadence-timer-row">
-      <span class="cadence-timer-elapsed">${elapsed} elapsed</span>
-      <div class="cadence-timer-actions">
-        <button class="cadence-timer-discard" type="button" id="cadence-discard-timer" title="Discard timer">Discard</button>
-        <button class="cadence-timer-stop" type="button" id="cadence-stop-timer">Stop</button>
-      </div>
-    </div>
-  `;
-}
-
 function cadenceTaskMatchesFilter(task, query) {
   if (!query) return true;
   const haystack = [
@@ -1424,19 +1401,6 @@ async function handleCadenceTimerStop(refreshUI) {
   }
 }
 
-async function handleCadenceTimerDiscard(refreshUI) {
-  const cfg = await getCadenceConfig();
-  if (!cfg.token) return;
-
-  try {
-    await forgetCadenceTimer(cfg.token);
-    const result = await refreshAndCacheCadenceTasks();
-    refreshUI(result);
-  } catch (err) {
-    console.warn('Timer discard failed:', err.message);
-  }
-}
-
 async function initCadenceTasks() {
   const section = document.getElementById('cadence-tasks-section');
   const listEl = document.getElementById('cadence-tasks-list');
@@ -1446,7 +1410,6 @@ async function initCadenceTasks() {
   const updatedEl = document.getElementById('cadence-tasks-updated');
   const refreshBtn = document.getElementById('cadence-tasks-refresh');
   const openOptionsBtn = document.getElementById('cadence-open-options');
-  const timerEl = document.getElementById('cadence-active-timer');
   const filterEl = document.getElementById('cadence-tasks-filter');
 
   if (!section) return;
@@ -1483,7 +1446,6 @@ async function initCadenceTasks() {
     currentTasks = result.tasks || [];
     currentTimer = result.activeTimer || null;
     renderList();
-    renderCadenceActiveTimer(timerEl, result.activeTimer);
     countEl.textContent = `${currentTasks.length} task${currentTasks.length !== 1 ? 's' : ''}`;
     updatedEl.textContent = 'just now';
     errorEl.hidden = true;
@@ -1502,22 +1464,12 @@ async function initCadenceTasks() {
     }
   });
 
-  timerEl.addEventListener('click', (event) => {
-    if (event.target.id === 'cadence-stop-timer') {
-      handleCadenceTimerStop(refreshUI);
-    }
-    if (event.target.id === 'cadence-discard-timer') {
-      handleCadenceTimerDiscard(refreshUI);
-    }
-  });
-
   // Show cached data immediately
   const cached = await getCachedCadenceTasks();
   if (cached && cached.tasks) {
     currentTasks = cached.tasks;
     currentTimer = cached.activeTimer || null;
     renderList();
-    renderCadenceActiveTimer(timerEl, cached.activeTimer);
     countEl.textContent = `${cached.tasks.length} task${cached.tasks.length !== 1 ? 's' : ''}`;
     updatedEl.textContent = formatRelativeTime(cached.lastFetched);
   }
@@ -1536,6 +1488,17 @@ async function initCadenceTasks() {
       listEl.innerHTML = '';
     }
   }
+
+  globalThis.refreshCadencePanel = async () => {
+    const cached = await getCachedCadenceTasks();
+    if (!cached) return;
+    currentTasks = cached.tasks || [];
+    currentTimer = cached.activeTimer || null;
+    renderList();
+    countEl.textContent = `${currentTasks.length} task${currentTasks.length !== 1 ? 's' : ''}`;
+    updatedEl.textContent = cached.lastFetched ? formatRelativeTime(cached.lastFetched) : 'just now';
+    errorEl.hidden = true;
+  };
 
   // Manual refresh
   if (refreshBtn) {
@@ -1578,15 +1541,64 @@ document.addEventListener('DOMContentLoaded', async () => {
   void renderBookmarksNav();
   void initCadenceTasks();
 
-  const cadenceReady = await isCadenceConfigured();
-  if (cadenceReady) {
-    const features = await getFeatures();
-    const firstName = getCachedFirstName(features);
-    const welcomeEl = document.getElementById('welcome-heading');
-    if (welcomeEl && firstName) {
-      welcomeEl.textContent = `Welcome, ${firstName}`;
-    }
+  const paletteFrame = document.getElementById('newtab-palette');
+  const paletteInput = document.getElementById('newtab-palette-input');
+  const postToPalette = (data) => {
+    paletteFrame?.contentWindow?.postMessage(data, '*');
+  };
+  const focusPaletteInput = () => {
+    if (!paletteInput) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== paletteInput) return;
+    window.focus();
+    paletteInput.focus({ preventScroll: true });
+  };
+  if (paletteInput) {
+    focusPaletteInput();
+
+    paletteInput.addEventListener('input', () => {
+      postToPalette({ type: 'cadence-palette:query', value: paletteInput.value });
+    });
+    paletteInput.addEventListener('keydown', (event) => {
+      const chord = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
+      const atEnd = paletteInput.selectionStart === paletteInput.value.length
+        && paletteInput.selectionEnd === paletteInput.value.length;
+      const forward = chord
+        || event.key === 'ArrowDown'
+        || event.key === 'ArrowUp'
+        || event.key === 'Enter'
+        || event.key === 'Tab'
+        || event.key === 'Escape'
+        || (event.key === 'Delete' && event.shiftKey)
+        || (event.key === 'Backspace' && paletteInput.value === '')
+        || (event.key === 'ArrowRight' && atEnd)
+        || (event.key === 'ArrowLeft' && paletteInput.value === '');
+      if (!forward) return;
+      event.preventDefault();
+      postToPalette({
+        type: 'cadence-palette:keydown',
+        key: event.key,
+        shiftKey: event.shiftKey,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        caretAtEnd: atEnd
+      });
+    });
   }
+  window.addEventListener('message', (event) => {
+    if (event.source !== paletteFrame?.contentWindow) return;
+    if (event.data?.type === 'cadence-palette:cadence-changed') {
+      globalThis.refreshCadencePanel?.();
+    }
+    if (event.data?.type === 'cadence-palette:focus-query') {
+      focusPaletteInput();
+    }
+    if (event.data?.type === 'cadence-palette:query-sync' && paletteInput) {
+      if (paletteInput.value !== event.data.value) paletteInput.value = event.data.value ?? '';
+      if (event.data.placeholder) paletteInput.placeholder = event.data.placeholder;
+    }
+  });
 
   const panels = await getPanelSettings();
   const showPanel = (id, on) => {
@@ -1621,11 +1633,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         refreshAllBtn.disabled = false;
       }
     });
-  }
-
-  const searchForm = document.getElementById('search-form');
-  if (searchForm) {
-    searchForm.addEventListener('submit', handleSearch);
   }
 
   const appsContainer = document.getElementById('apps-container');

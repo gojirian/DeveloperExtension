@@ -10,7 +10,8 @@
 // Firefox MV2 only promisifies the `browser` namespace.
 const api = globalThis.browser ?? chrome;
 const params = new URLSearchParams(location.search);
-const MODE = params.get('mode') === 'window' ? 'window' : 'overlay';
+const modeParam = params.get('mode');
+const MODE = modeParam === 'window' ? 'window' : modeParam === 'embedded' ? 'embedded' : 'overlay';
 const ORIGIN_TAB_ID = Number(params.get('tab')) || null;
 const PALETTE_URL = chrome.runtime.getURL('src/palette.html');
 const NEWTAB_URL_PREFIXES = [
@@ -709,7 +710,36 @@ function moveSelection(delta) {
 
 // ── Actions ──────────────────────────────────────────────────────────
 
+function focusQuery() {
+  if (MODE === 'embedded') {
+    window.parent.postMessage({ type: 'cadence-palette:focus-query' }, '*');
+    return;
+  }
+  inputEl.focus();
+}
+
+function publishEmbeddedQuery() {
+  if (MODE !== 'embedded') return;
+  window.parent.postMessage({
+    type: 'cadence-palette:query-sync',
+    value: inputEl.value,
+    placeholder: inputEl.placeholder
+  }, '*');
+}
+
 function closePalette() {
+  if (MODE === 'embedded') {
+    // The new tab palette stays put. Escape just clears the query.
+    while (state.stack.length) state.stack.pop();
+    inputEl.value = '';
+    inputEl.placeholder = DEFAULT_PLACEHOLDER;
+    state.scope = 'all';
+    state.selected = 0;
+    render();
+    publishEmbeddedQuery();
+    focusQuery();
+    return;
+  }
   if (MODE === 'window') {
     window.close();
   } else {
@@ -725,7 +755,7 @@ async function getOriginTab() {
       // Origin tab closed while the palette was open.
     }
   }
-  return MODE === 'overlay' ? (await api.tabs.getCurrent()) || null : null;
+  return MODE === 'window' ? null : (await api.tabs.getCurrent()) || null;
 }
 
 async function switchToTab(tabId, windowId, origin) {
@@ -1043,6 +1073,12 @@ async function startTimer(jiraKey) {
   while (state.stack.length) popView({ quiet: true });
   render();
   showToast(`Timer started for ${jiraKey}`);
+  // The new tab's task list is outside this frame. Tell it the timer changed
+  // so the running task pins to the top, same as its own play button.
+  if (MODE === 'embedded') {
+    window.parent.postMessage({ type: 'cadence-palette:cadence-changed' }, '*');
+  }
+  focusQuery();
 }
 
 async function copyText(text) {
@@ -1056,7 +1092,7 @@ async function copyText(text) {
     area.select();
     document.execCommand('copy');
     area.remove();
-    inputEl.focus();
+    focusQuery();
   }
   showToast('Copied');
 }
@@ -1089,7 +1125,8 @@ function pushView(view) {
   inputEl.placeholder = placeholderFor(view);
   state.selected = 0;
   render();
-  inputEl.focus();
+  publishEmbeddedQuery();
+  focusQuery();
 }
 
 function popView({ quiet = false } = {}) {
@@ -1098,9 +1135,10 @@ function popView({ quiet = false } = {}) {
   inputEl.value = view.query;
   inputEl.placeholder = placeholderFor(currentView());
   state.selected = view.selected;
+  publishEmbeddedQuery();
   if (!quiet) {
     render();
-    inputEl.focus();
+    focusQuery();
   }
 }
 
@@ -1110,7 +1148,8 @@ function setScope(scopeId) {
   inputEl.value = parseQuery(inputEl.value).text;
   state.selected = 0;
   onQueryChange();
-  inputEl.focus();
+  publishEmbeddedQuery();
+  focusQuery();
 }
 
 function cycleScope(delta) {
@@ -1136,9 +1175,12 @@ function onQueryChange() {
 
 inputEl.addEventListener('input', onQueryChange);
 
-const caretAtEnd = () => inputEl.selectionStart === inputEl.value.length && inputEl.selectionEnd === inputEl.value.length;
+function caretAtEnd(event) {
+  if (typeof event?.caretAtEnd === 'boolean') return event.caretAtEnd;
+  return inputEl.selectionStart === inputEl.value.length && inputEl.selectionEnd === inputEl.value.length;
+}
 
-document.addEventListener('keydown', (event) => {
+function onPaletteKeydown(event) {
   const selectedItem = state.results[state.selected];
 
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -1155,7 +1197,7 @@ document.addEventListener('keydown', (event) => {
 
   switch (event.key) {
     case 'ArrowRight':
-      if (caretAtEnd() && selectedItem && selectedItem.kind !== 'action') {
+      if (caretAtEnd(event) && selectedItem && selectedItem.kind !== 'action') {
         event.preventDefault();
         openActions(selectedItem);
       }
@@ -1207,10 +1249,36 @@ document.addEventListener('keydown', (event) => {
       break;
     default:
       if (document.activeElement !== inputEl && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
-        inputEl.focus();
+        focusQuery();
       }
   }
-});
+}
+
+document.addEventListener('keydown', onPaletteKeydown);
+
+if (MODE === 'embedded') {
+  window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || typeof data.type !== 'string') return;
+    if (data.type === 'cadence-palette:query') {
+      if (inputEl.value === data.value) return;
+      inputEl.value = data.value ?? '';
+      onQueryChange();
+      return;
+    }
+    if (data.type === 'cadence-palette:keydown') {
+      onPaletteKeydown({
+        key: data.key,
+        shiftKey: !!data.shiftKey,
+        ctrlKey: !!data.ctrlKey,
+        metaKey: !!data.metaKey,
+        altKey: !!data.altKey,
+        caretAtEnd: data.caretAtEnd,
+        preventDefault() {}
+      });
+    }
+  });
+}
 
 resultsEl.addEventListener('mousemove', (event) => {
   const row = event.target.closest('.palette-item');
@@ -1263,7 +1331,7 @@ if (MODE === 'window') {
 // ── Init ─────────────────────────────────────────────────────────────
 
 document.body.dataset.mode = MODE;
-inputEl.focus();
+if (MODE !== 'embedded') inputEl.focus();
 render();
 
 loadSource('tabs', loadTabs).then(() => onQueryChange());
